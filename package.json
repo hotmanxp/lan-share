@@ -1,0 +1,17 @@
+{
+  "name": "lan-share",
+  "version": "1.1.0",
+  "private": true,
+  "description": "局域网文件共享 + 终端:把 share/ 目录挂成可下载的站点,提供流式上传,并在浏览器里开一个 bash/zsh 终端",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "package": "./pack-lan-share.sh"
+  },
+  "optionalDependencies": {
+    "node-pty": "^1.2.0-beta.15"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

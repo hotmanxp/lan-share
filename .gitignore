@@ -1,0 +1,14 @@
+# 共享目录:局域网对外分发的东西都放这儿(dmg/apk/zip,约 1.4G),是运行时数据不是源码
+share/
+
+# 打包产物
+*.zip
+
+# node_modules:只 vendor 了 node-pty(原生模块,约 320K),
+# 别人跑 npm install 装进来的其它包不进版本库
+node_modules/*
+!node_modules/node-pty/
+
+# 系统杂项
+.DS_Store
+*.log

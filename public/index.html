@@ -1,0 +1,417 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>局域网共享</title>
+<link rel="stylesheet" href="/vendor/xterm/xterm.css" />
+<style>
+  :root {
+    --bg: #0f1115;
+    --panel: #171a21;
+    --panel-2: #1e222b;
+    --line: #2a2f3a;
+    --fg: #e6e8ee;
+    --fg-dim: #9aa3b2;
+    --accent: #4c8dff;
+    --ok: #35c07f;
+    --err: #f0596b;
+    --dock-h: 46vh;
+  }
+  @media (prefers-color-scheme: light) {
+    :root {
+      --bg: #f4f5f7; --panel: #ffffff; --panel-2: #f0f2f5; --line: #dfe3e9;
+      --fg: #1b1f27; --fg-dim: #667085; --accent: #2563eb; --ok: #12855c; --err: #d1344b;
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    background: var(--bg); color: var(--fg);
+    font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    padding: env(safe-area-inset-top) 0 40px;
+    padding-bottom: calc(var(--dock-h) + 24px);
+    -webkit-text-size-adjust: 100%;
+  }
+  body.dock-collapsed { padding-bottom: calc(52px + env(safe-area-inset-bottom)); }
+  .wrap { max-width: 820px; margin: 0 auto; padding: 0 16px; }
+  header { padding: 24px 0 16px; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  .sub { color: var(--fg-dim); font-size: 13px; word-break: break-all; }
+  .card {
+    background: var(--panel); border: 1px solid var(--line);
+    border-radius: 12px; margin-bottom: 16px; overflow: hidden;
+  }
+  .card > h2 {
+    font-size: 14px; margin: 0; padding: 12px 16px;
+    border-bottom: 1px solid var(--line); color: var(--fg-dim); font-weight: 600;
+    display: flex; align-items: center; gap: 8px;
+  }
+  .card > h2 .sp { margin-left: auto; display: flex; gap: 8px; align-items: center; }
+  .drop {
+    margin: 16px; padding: 28px 16px; border: 1.5px dashed var(--line);
+    border-radius: 10px; text-align: center; color: var(--fg-dim);
+    cursor: pointer; transition: border-color .15s, background .15s;
+  }
+  .drop.hot { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, transparent); color: var(--fg); }
+  .drop b { display: block; color: var(--fg); font-size: 15px; margin-bottom: 4px; }
+  .drop.dragging { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); }
+  button {
+    font: inherit; font-size: 13px; padding: 6px 12px; border-radius: 8px;
+    border: 1px solid var(--line); background: var(--panel-2); color: var(--fg); cursor: pointer;
+  }
+  button:hover { border-color: var(--accent); }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  ul.list { list-style: none; margin: 0; padding: 0; }
+  ul.list li {
+    display: flex; align-items: center; gap: 12px;
+    padding: 10px 16px; border-top: 1px solid var(--line);
+  }
+  ul.list li:first-child { border-top: none; }
+  .name { flex: 1; min-width: 0; word-break: break-all; }
+  .meta { color: var(--fg-dim); font-size: 12px; white-space: nowrap; }
+  .empty { padding: 28px 16px; text-align: center; color: var(--fg-dim); font-size: 13px; }
+  .bar { height: 4px; background: var(--panel-2); border-radius: 2px; overflow: hidden; margin-top: 6px; }
+  .bar > i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .2s; }
+  .bar.done > i { background: var(--ok); }
+  .bar.err > i { background: var(--err); }
+  .row { padding: 10px 16px; border-top: 1px solid var(--line); }
+  .row:first-child { border-top: none; }
+  .row .head { display: flex; gap: 10px; align-items: baseline; }
+  .row .head .n { flex: 1; min-width: 0; word-break: break-all; font-size: 14px; }
+  .row .head .s { color: var(--fg-dim); font-size: 12px; white-space: nowrap; }
+  .tag { font-size: 12px; white-space: nowrap; }
+  .tag.ok { color: var(--ok); }
+  .tag.err { color: var(--err); }
+  .tag.run { color: var(--accent); }
+  a.dl { color: var(--accent); text-decoration: none; font-size: 13px; white-space: nowrap; }
+  a.dl:hover { text-decoration: underline; }
+  .foot { color: var(--fg-dim); font-size: 12px; text-align: center; padding: 8px 0 24px; }
+  .hidden { display: none !important; }
+  .qr-card { display: flex; gap: 16px; align-items: center; padding: 16px; }
+  .qr-card img {
+    width: 132px; height: 132px; flex: none; border-radius: 8px;
+    background: #fff; padding: 4px; box-sizing: content-box;
+  }
+  .qr-title { font-size: 15px; font-weight: 600; margin-bottom: 6px; }
+  .qr-url {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 14px; color: var(--accent); word-break: break-all; margin-bottom: 6px;
+    text-decoration: none; display: inline-block;
+  }
+  .qr-url:hover { text-decoration: underline; }
+  .qr-hint { color: var(--fg-dim); font-size: 12px; }
+  @media (max-width: 420px) {
+    .qr-card { flex-direction: column; text-align: center; }
+  }
+
+  /* ── 底部 dock:文件 / 终端 双 tab ─────────────────────────── */
+  .dock {
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 30;
+    display: flex; flex-direction: column;
+    height: var(--dock-h); max-height: calc(100vh - 40px); max-height: calc(100dvh - 40px);
+    background: var(--panel); border-top: 1px solid var(--line);
+    box-shadow: 0 -8px 24px rgba(0, 0, 0, .28);
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  .dock.collapsed { height: auto; }
+  .dock.fullscreen { height: 100vh; height: 100dvh; max-height: 100vh; max-height: 100dvh; }
+  .dock-bar {
+    display: flex; align-items: center; gap: 4px;
+    height: 44px; padding: 0 8px; flex: none;
+    border-bottom: 1px solid var(--line);
+    background: var(--panel);
+  }
+  .dock.collapsed .dock-bar { border-bottom: none; }
+  .dock-tab {
+    border: none; background: transparent; color: var(--fg-dim);
+    padding: 6px 12px; border-radius: 8px; font-size: 13px;
+  }
+  .dock-tab.is-active { background: var(--panel-2); color: var(--fg); font-weight: 600; }
+  .dock-sp { flex: 1; }
+  .dock-icon {
+    border: none; background: transparent; color: var(--fg-dim);
+    padding: 4px 8px; font-size: 16px; line-height: 1;
+  }
+  .dock-icon:hover { color: var(--fg); }
+  .dock-body { flex: 1 1 auto; min-height: 0; display: flex; }
+  .dock.collapsed .dock-body { display: none; }
+  .pane { display: none; flex: 1 1 auto; min-height: 0; flex-direction: column; }
+  .pane.is-active { display: flex; }
+  .pane-bar {
+    display: flex; align-items: center; gap: 10px;
+    padding: 6px 16px; flex: none; border-bottom: 1px solid var(--line);
+  }
+  .pane-bar .meta { flex: 1; }
+  #files { overflow: auto; -webkit-overflow-scrolling: touch; }
+  #paneFiles { overflow: hidden; }
+  #paneFiles ul.list { overflow: auto; flex: 1 1 auto; }
+
+  /* 终端面板 */
+  .term-bar {
+    display: flex; align-items: center; gap: 6px;
+    padding: 6px 10px; flex: none; overflow-x: auto;
+    border-bottom: 1px solid var(--line); min-height: 36px;
+  }
+  .term-chips { display: flex; align-items: center; gap: 6px; flex: none; }
+  .term-chip {
+    display: flex; align-items: center; gap: 6px; flex: none;
+    padding: 4px 8px; border-radius: 8px; font-size: 12px;
+    color: var(--fg-dim); cursor: pointer; border: 1px solid transparent;
+    background: var(--panel-2);
+  }
+  .term-chip.is-active { color: var(--fg); border-color: var(--line); background: var(--panel); }
+  .term-chip .x { opacity: .6; font-size: 14px; line-height: 1; }
+  .term-chip .x:hover { opacity: 1; color: var(--err); }
+  .term-shell {
+    font: inherit; font-size: 12px; padding: 4px 6px; border-radius: 8px;
+    border: 1px solid var(--line); background: var(--panel-2); color: var(--fg);
+    max-width: 130px;
+  }
+  .term-screen { flex: 1 1 auto; min-height: 0; position: relative; background: #0b0d11; }
+  .term-host { position: absolute; inset: 0; padding: 6px 8px; }
+  .term-host.is-hidden { display: none; }
+  .term-status {
+    flex: none; padding: 5px 12px; font-size: 11px; color: var(--fg-dim);
+    border-top: 1px solid var(--line); display: flex; gap: 12px; align-items: center;
+  }
+  .term-status .ok { color: var(--ok); }
+  .term-status .err { color: var(--err); }
+  .term-note { padding: 16px; color: var(--fg-dim); font-size: 13px; }
+  .term-note.err { color: var(--err); }
+  .xterm .xterm-viewport { background: transparent !important; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>局域网共享</h1>
+    <div class="sub" id="addr">正在连接…</div>
+  </header>
+
+  <section class="card qr-card">
+    <img id="qr" src="/qr.svg" alt="二维码:用手机扫码访问本页面" width="132" height="132" />
+    <div>
+      <div class="qr-title">手机扫码访问</div>
+      <a class="qr-url" id="qrUrl" target="_blank" rel="noreferrer">…</a>
+      <div class="qr-hint">同一局域网内,用相机或微信扫一扫即可打开</div>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>上传</h2>
+    <div class="drop" id="drop">
+      <b>点击选择文件,或把文件拖进来</b>
+      <span>支持多选 · 边传边写,不占用额外内存</span>
+    </div>
+    <input type="file" id="picker" multiple class="hidden" />
+    <div id="tasks"></div>
+  </section>
+
+  <div class="foot">刷新页面或点「刷新」查看其他设备新放入的文件</div>
+</div>
+
+<div class="dock" id="dock">
+  <div class="dock-bar">
+    <button class="dock-tab is-active" type="button" data-pane="files">文件</button>
+    <button class="dock-tab" type="button" data-pane="terminal">终端</button>
+    <span class="dock-sp"></span>
+    <button class="dock-icon" id="dockFull" type="button" title="全屏 / 还原">⛶</button>
+    <button class="dock-icon" id="dockToggle" type="button" title="折叠 / 展开">⌄</button>
+  </div>
+  <div class="dock-body">
+    <div class="pane is-active" id="paneFiles">
+      <div class="pane-bar">
+        <span class="meta" id="count"></span>
+        <button id="refresh" type="button">刷新</button>
+      </div>
+      <ul class="list" id="files"></ul>
+      <div class="empty" id="empty">目录里还没有文件</div>
+    </div>
+    <div class="pane" id="paneTerminal">
+      <div class="term-bar" id="termTabs"></div>
+      <div class="term-screen" id="termHost"></div>
+      <div class="term-status" id="termStatus"></div>
+    </div>
+  </div>
+</div>
+
+<script src="/vendor/xterm/xterm.js" defer></script>
+<script src="/vendor/xterm/addon-fit.js" defer></script>
+<script src="/terminal.js" defer></script>
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const drop = $('drop'), picker = $('picker'), tasks = $('tasks');
+  const filesEl = $('files'), emptyEl = $('empty'), countEl = $('count');
+  let uploading = 0;
+  let queue = [];
+
+  const fmt = (n) => {
+    if (n < 1024) return n + ' B';
+    const u = ['KB', 'MB', 'GB', 'TB'];
+    let v = n / 1024, i = 0;
+    while (v >= 1024 && i < u.length - 1) { v /= 1024; i++; }
+    return v.toFixed(v < 10 ? 2 : 1) + ' ' + u[i];
+  };
+  const fmtTime = (iso) => {
+    const d = new Date(iso);
+    const p = (n) => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+  };
+
+  $('addr').textContent = location.origin;
+
+  async function loadInfo() {
+    try {
+      const res = await fetch('/api/info', { cache: 'no-store' });
+      const data = await res.json();
+      $('qrUrl').textContent = data.url;
+      $('qrUrl').href = data.url;
+    } catch (e) {
+      $('qrUrl').textContent = location.origin;
+      $('qrUrl').href = location.origin;
+    }
+  }
+
+  async function refresh() {
+    try {
+      const res = await fetch('/api/files', { cache: 'no-store' });
+      const data = await res.json();
+      const files = data.files || [];
+      filesEl.textContent = '';
+      for (const f of files) {
+        const li = document.createElement('li');
+        const name = document.createElement('span');
+        name.className = 'name';
+        name.textContent = f.name;
+        const meta = document.createElement('span');
+        meta.className = 'meta';
+        meta.textContent = fmt(f.size) + ' · ' + fmtTime(f.mtime);
+        const a = document.createElement('a');
+        a.className = 'dl';
+        a.href = '/d/' + encodeURIComponent(f.name);
+        a.textContent = '下载';
+        a.setAttribute('download', f.name);
+        li.append(name, meta, a);
+        filesEl.append(li);
+      }
+      emptyEl.classList.toggle('hidden', files.length > 0);
+      countEl.textContent = files.length ? `${files.length} 个文件` : '';
+    } catch (e) {
+      countEl.textContent = '读取失败';
+    }
+  }
+
+  function addTask(file) {
+    const row = document.createElement('div');
+    row.className = 'row';
+    const head = document.createElement('div');
+    head.className = 'head';
+    const n = document.createElement('span');
+    n.className = 'n';
+    n.textContent = file.name;
+    const s = document.createElement('span');
+    s.className = 's';
+    s.textContent = fmt(file.size);
+    const tag = document.createElement('span');
+    tag.className = 'tag run';
+    tag.textContent = '等待中';
+    head.append(n, s, tag);
+    const bar = document.createElement('div');
+    bar.className = 'bar';
+    const fill = document.createElement('i');
+    bar.append(fill);
+    row.append(head, bar);
+    tasks.prepend(row);
+    return { row, tag, bar, fill, file };
+  }
+
+  function upload(task) {
+    return new Promise((resolve) => {
+      const xhr = new XMLHttpRequest();
+      const encoded = encodeURIComponent(task.file.name);
+      xhr.open('POST', '/api/upload?name=' + encoded);
+      xhr.setRequestHeader('X-File-Name', encoded);
+      xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+
+      xhr.upload.onprogress = (e) => {
+        if (!e.lengthComputable) return;
+        const pct = Math.round((e.loaded / e.total) * 100);
+        task.fill.style.width = pct + '%';
+        task.tag.textContent = pct + '%';
+      };
+      xhr.onload = () => {
+        if (xhr.status >= 200 && xhr.status < 300) {
+          task.tag.className = 'tag ok';
+          task.tag.textContent = '完成';
+          task.bar.classList.add('done');
+          task.fill.style.width = '100%';
+          resolve(true);
+        } else {
+          let msg = '上传失败 ' + xhr.status;
+          try { msg = JSON.parse(xhr.responseText).error || msg; } catch {}
+          task.tag.className = 'tag err';
+          task.tag.textContent = msg;
+          task.bar.classList.add('err');
+          resolve(false);
+        }
+      };
+      xhr.onerror = () => {
+        task.tag.className = 'tag err';
+        task.tag.textContent = '网络错误';
+        task.bar.classList.add('err');
+        resolve(false);
+      };
+      xhr.onabort = () => {
+        task.tag.className = 'tag err';
+        task.tag.textContent = '已取消';
+        task.bar.classList.add('err');
+        resolve(false);
+      };
+      task.tag.textContent = '上传中';
+      xhr.send(task.file);
+    });
+  }
+
+  async function pump() {
+    if (uploading) return;
+    if (!queue.length) { refresh(); return; }
+    uploading = 1;
+    const task = queue.shift();
+    await upload(task);
+    uploading = 0;
+    pump();
+  }
+
+  function enqueue(fileList) {
+    const list = Array.from(fileList).filter((f) => f && f.size >= 0);
+    if (!list.length) return;
+    for (const f of list) queue.push(addTask(f));
+    pump();
+  }
+
+  drop.addEventListener('click', () => picker.click());
+  picker.addEventListener('change', () => { enqueue(picker.files); picker.value = ''; });
+
+  ['dragenter', 'dragover'].forEach((ev) =>
+    drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.add('dragging'); }));
+  ['dragleave', 'drop'].forEach((ev) =>
+    drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.remove('dragging'); }));
+  drop.addEventListener('drop', (e) => {
+    const dt = e.dataTransfer;
+    if (!dt) return;
+    enqueue(dt.files);
+  });
+  // 防止把文件拖到页面别处时浏览器直接打开它
+  window.addEventListener('dragover', (e) => e.preventDefault());
+  window.addEventListener('drop', (e) => e.preventDefault());
+
+  $('refresh').addEventListener('click', refresh);
+  loadInfo();
+  refresh();
+  setInterval(() => { if (!uploading && !queue.length) refresh(); }, 8000);
+})();
+</script>
+</body>
+</html>
