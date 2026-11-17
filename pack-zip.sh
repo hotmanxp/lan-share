@@ -13,9 +13,14 @@
 # 用法:
 #   ./pack-zip.sh                 # 打包 opencc + opencc-web
 #   ./pack-zip.sh opencc-web      # 只打包指定仓库
-#   ./pack-zip.sh --no-date       # 产出不带日期的 opencc.zip / opencc-web.zip
+#   ./pack-zip.sh --out share     # 直接产出到 share/(局域网共享目录)
+#   ./pack-zip.sh --no-date       # 产出不带时间戳的 opencc.zip / opencc-web.zip
 #
-# 同一天重复打包会覆盖同名包;跨天则各留一份,可按日期回溯。
+# 仓库参数按目录名解析(相对 ~/code),所以 opencc-web 的桌面端 worktree
+# (opencc-web-desktop / opencc-web-electron)也能直接按名字传。
+#
+# 包名带日期+时分秒,每次打包都是新文件名:同名包不会互相覆盖,浏览器下载
+# 也不会命中旧缓存。
 
 set -euo pipefail
 
@@ -27,21 +32,29 @@ KNOWN_REPOS=(opencc opencc-web)
 # 段的开头(自动补 /* 后缀),所以 '.codegraph' 不会误伤 '.codegraph-notes/xxx'。
 EXTRA_EXCLUDE=(
   '.codegraph'           # codegraph 的 sqlite 库 / daemon socket / 日志,纯本机产物
+  '.hutch'               # electrobun 的 devkit 本地缓存,纯本机产物
 )
 
 USE_DATE=1
 REPOS=()
 
-usage() { sed -n '2,19p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,21p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --no-date) USE_DATE=0; shift ;;
+    --out) OUT_DIR="$2"; shift 2 ;;
     -h|--help) usage; exit 0 ;;
     -*) echo "ERROR: 未知选项 $1(用 --help 看用法)" >&2; exit 2 ;;
     *) REPOS+=("$1"); shift ;;
   esac
 done
+
+# --out 的相对路径按脚本所在目录解析(默认就在这里),绝对路径原样用
+if [[ "$OUT_DIR" != /* ]]; then
+  OUT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$OUT_DIR"
+fi
+mkdir -p "$OUT_DIR"
 
 # 不传仓库名就全打;传了就只打传的那些,且必须在本工作区内且是 git 仓库
 if [[ ${#REPOS[@]} -eq 0 ]]; then
@@ -57,7 +70,7 @@ for repo in "${REPOS[@]}"; do
     || { echo "ERROR: $repo 不是 git 仓库" >&2; exit 4; }
 done
 
-STAMP="$(date +%Y%m%d)"
+STAMP="$(date +%Y%m%d-%H%M%S)"
 
 # EXTRA_EXCLUDE 里的项按 glob 匹配整条路径;用 bash 的 [[ == ]] 而非 grep -F,
 # 因为 grep -F 把 * 当普通字符,模式就永远匹配不上了。
@@ -68,6 +81,8 @@ match_exclude() {
   for pat in "${EXTRA_EXCLUDE[@]}"; do
     # shellcheck disable=SC2053  # 有意让 $pat 当 glob 展开
     [[ $f == $pat || $f == $pat/* ]] && return 0
+    # 嵌套层级也要吃掉(如 apps/desktop-electrobun/.hutch/)
+    [[ $f == */$pat || $f == */$pat/* ]] && return 0
   done
   return 1
 }
@@ -93,11 +108,14 @@ for repo in "${REPOS[@]}"; do
   file_count="$(wc -l < "$manifest" | tr -d ' ')"
   echo "==> $repo  ($branch @ $head_sha, $file_count 个文件)"
 
-  # 旧包删掉再打,避免 zip 增量更新把已删文件留在包里
+  # 打到临时文件再改名:zip 对已存在的同名文件是增量更新(会把已删文件留在包里),
+  # 临时名保证每次都是全新包,也不会留下半成品包。
   # -@ 从 stdin 读清单;文件路径带 repo/ 前缀,解压后不会散落
   # -X 去掉 uid/gid 等冗余属性;-y 保留符号链接本身(而非解引用后的内容)
-  rm -f "$zip_path"
-  ( cd "$ROOT" && zip -q -X -y "$zip_path" -@ ) < "$manifest"
+  tmp_zip="$OUT_DIR/.pack-tmp-$$-$STAMP.zip"
+  rm -f "$tmp_zip"
+  ( cd "$ROOT" && zip -q -X -y "$tmp_zip" -@ ) < "$manifest"
+  mv -f "$tmp_zip" "$zip_path"
   rm -f "$manifest"
 
   [[ -f "$zip_path" ]] || { echo "ERROR: $zip_name 没生成" >&2; exit 5; }
