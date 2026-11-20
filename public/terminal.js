@@ -16,6 +16,8 @@
   const termHost = $('termHost');
   const termTabs = $('termTabs');
   const termStatus = $('termStatus');
+  const termCommands = $('termCommands');
+  const termKeys = $('termKeys');
 
   /** 环境能力(可用性/上限);拉不到时终端面板禁用。 */
   let env = null;
@@ -24,6 +26,10 @@
   /** id → session */
   const sessions = new Map();
   let activeId = null;
+  /** 常用命令清单(服务端存,跨设备共享)。 */
+  let commands = [];
+  /** 服务端是否支持常用命令接口(旧版服务端没有这个路由)。 */
+  let commandsOk = false;
 
   const THEME = {
     background: '#0b0d11',
@@ -52,6 +58,60 @@
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(body || {}),
     });
+
+  /** 往 PTY 写原始字节(按键条和 xterm 的键盘输入走同一条路)。 */
+  function sendData(sess, data) {
+    if (!sess || !data) return Promise.resolve();
+    return postJson(`/api/terminal/${encodeURIComponent(sess.info.id)}/write`, { data }).catch(() => {
+      /* 终端可能刚退出,忽略:后续 state 帧会把 UI 切到 exited */
+    });
+  }
+
+  /**
+   * 手机上没物理键盘,把这些控制键直接摆在屏幕底部。
+   * 序列按普通光标模式给(readline 默认),bash/zsh 都认。
+   */
+  const KEYS = [
+    { label: 'Ctrl+C', seq: '\x03', title: '中断当前命令' },
+    { label: 'Ctrl+D', seq: '\x04', title: 'EOF / 退出' },
+    { label: 'Ctrl+Z', seq: '\x1a', title: '挂起' },
+    { label: 'Ctrl+L', seq: '\x0c', title: '清屏' },
+    { label: 'Ctrl+A', seq: '\x01', title: '移到行首' },
+    { label: 'Ctrl+E', seq: '\x05', title: '移到行尾' },
+    { label: 'Ctrl+U', seq: '\x15', title: '删到行首' },
+    { label: 'Ctrl+K', seq: '\x0b', title: '删到行尾' },
+    { label: 'Ctrl+W', seq: '\x17', title: '删前一个词' },
+    { label: 'Ctrl+R', seq: '\x12', title: '反向历史搜索' },
+    { label: 'Tab', seq: '\t', title: '补全' },
+    { label: 'Esc', seq: '\x1b', title: '取消 / 退出编辑' },
+    { label: '↑', seq: '\x1b[A', title: '上一条历史' },
+    { label: '↓', seq: '\x1b[B', title: '下一条历史' },
+    { label: '←', seq: '\x1b[D', title: '光标左移' },
+    { label: '→', seq: '\x1b[C', title: '光标右移' },
+    { label: 'Home', seq: '\x1b[H', title: '行首' },
+    { label: 'End', seq: '\x1b[F', title: '行尾' },
+    { label: 'PgUp', seq: '\x1b[5~', title: '上翻' },
+    { label: 'PgDn', seq: '\x1b[6~', title: '下翻' },
+    { label: '/', seq: '/', title: '路径分隔符' },
+    { label: '|', seq: '|', title: '管道' },
+    { label: '-', seq: '-', title: '选项前缀' },
+    { label: '~', seq: '~', title: '家目录' },
+  ];
+
+  function buildKeyRow() {
+    for (const key of KEYS) {
+      const btn = document.createElement('button');
+      btn.className = 'key-btn';
+      btn.type = 'button';
+      btn.textContent = key.label;
+      btn.title = key.title;
+      btn.addEventListener('click', () => {
+        btn.blur();
+        sendData(sessions.get(activeId), key.seq);
+      });
+      termKeys.append(btn);
+    }
+  }
 
   // ── 终端标签条 ────────────────────────────────────────────────
 
@@ -128,20 +188,14 @@
       const label = chip.querySelector('.label');
       if (label.textContent !== sess.info.title) label.textContent = sess.info.title;
     }
+  }
 
-    // 手机上没有物理键盘,点这个按钮唤起系统键盘(xterm 的隐藏 textarea)。
-    if (!termTabs.querySelector('.kbd')) {
-      const keyboard = document.createElement('button');
-      keyboard.className = 'dock-icon kbd';
-      keyboard.type = 'button';
-      keyboard.textContent = '⌨';
-      keyboard.title = '唤起键盘';
-      keyboard.addEventListener('click', () => {
-        const sess = sessions.get(activeId);
-        if (sess && sess.term) sess.term.focus();
-      });
-      termTabs.append(keyboard);
-    }
+  /** cwd 太长时只留最后一段(窄屏用),完整路径挂 title 上。 */
+  function shortPath(cwd) {
+    const parts = String(cwd || '').split('/').filter(Boolean);
+    if (!parts.length) return '/';
+    if (parts.length === 1) return '/' + parts[0];
+    return '…/' + parts[parts.length - 1];
   }
 
   function renderStatus() {
@@ -156,24 +210,32 @@
 
     if (!env) {
       add('终端未初始化');
-      return;
-    }
-    if (!env.available) {
+    } else if (!env.available) {
       add('终端不可用:' + (env.unavailableReason || 'PTY 未就绪'), 'err');
       if (env.hint) add(env.hint);
-      return;
+    } else {
+      const sess = sessions.get(activeId);
+      if (!sess) {
+        add('还没有终端,用左上角下拉新建一个');
+      } else {
+        const cwd = add('', 'cwd');
+        cwd.title = sess.info.cwd;
+        const full = document.createElement('span');
+        full.className = 'cwd-full';
+        full.textContent = sess.info.cwd;
+        const short = document.createElement('span');
+        short.className = 'cwd-short';
+        short.textContent = shortPath(sess.info.cwd);
+        cwd.append(full, short);
+        add(sess.info.state === 'running' ? '● 运行' : `● 退出(${sess.info.exitCode ?? '—'})`,
+          sess.info.state === 'running' ? 'ok' : '');
+        if (sess.conn === 'live') add('● 已连接', 'ok');
+        else if (sess.conn === 'error') add('● 断开', 'err');
+        if (env.backend === 'script') add('script 后端,不支持自适应宽度');
+      }
     }
-    const sess = sessions.get(activeId);
-    if (!sess) {
-      add('还没有终端,用左上角下拉新建一个');
-      return;
-    }
-    add(sess.info.cwd);
-    add(sess.info.state === 'running' ? '● running' : `● exited (${sess.info.exitCode ?? '—'})`,
-      sess.info.state === 'running' ? 'ok' : '');
-    if (sess.conn === 'live') add('● 已连接', 'ok');
-    else if (sess.conn === 'error') add('● 连接断开', 'err');
-    if (env.backend === 'script') add('script 后端,不支持自适应宽度');
+    // 窄屏上状态条会被裁掉,完整文案挂 title 上。
+    termStatus.title = termStatus.textContent;
   }
 
   // ── 会话 ──────────────────────────────────────────────────────
@@ -229,9 +291,7 @@
     };
 
     term.onData((data) => {
-      postJson(`/api/terminal/${encodeURIComponent(info.id)}/write`, { data }).catch(() => {
-        /* 终端可能刚退出,忽略:后续 state 帧会把 UI 切到 exited */
-      });
+      sendData(sess, data);
     });
 
     const observer = new ResizeObserver(() => fitAndReport(sess));
@@ -374,6 +434,169 @@
     await closing;
   }
 
+  // ── 常用命令 ──────────────────────────────────────────────────
+
+  async function loadCommands() {
+    try {
+      const data = await api('/api/terminal/commands');
+      commands = data.commands || [];
+      commandsOk = true;
+    } catch {
+      commands = [];
+      commandsOk = false;
+    }
+    renderCommands();
+  }
+
+  function renderCommands() {
+    termCommands.textContent = '';
+    // 服务端还没重启(新接口不存在)时,如实说明,别摆一个点不动的 + 按钮。
+    if (!commandsOk) {
+      const note = document.createElement('span');
+      note.className = 'cmd-note';
+      note.textContent = '常用命令不可用(服务端需要重启)';
+      termCommands.append(note);
+      return;
+    }
+    const add = document.createElement('button');
+    add.className = 'cmd-chip is-add';
+    add.type = 'button';
+    add.textContent = '+';
+    add.title = '管理常用命令';
+    add.addEventListener('click', openCommandModal);
+    termCommands.append(add);
+    for (const cmd of commands) {
+      const chip = document.createElement('button');
+      chip.className = 'cmd-chip';
+      chip.type = 'button';
+      chip.textContent = cmd.label;
+      chip.title = cmd.command;
+      chip.addEventListener('click', () => runCommand(cmd));
+      termCommands.append(chip);
+    }
+  }
+
+  /** 点一下就跑:先 Ctrl+U 清掉当前行,再打命令 + 回车。 */
+  function runCommand(cmd) {
+    const sess = sessions.get(activeId);
+    if (!sess) return;
+    sendData(sess, '\x15' + cmd.command + '\r');
+  }
+
+  const cmdModal = $('cmdModal');
+  let editingId = null;
+
+  function openCommandModal() {
+    editingId = null;
+    $('cmdLabel').value = '';
+    $('cmdText').value = '';
+    $('cmdSave').textContent = '添加';
+    $('cmdError').textContent = '';
+    renderCommandList();
+    cmdModal.classList.add('is-open');
+  }
+
+  function closeCommandModal() {
+    cmdModal.classList.remove('is-open');
+  }
+
+  function startEditCommand(cmd) {
+    editingId = cmd.id;
+    $('cmdLabel').value = cmd.label;
+    $('cmdText').value = cmd.command;
+    $('cmdSave').textContent = '保存';
+    $('cmdError').textContent = '';
+    $('cmdText').focus();
+  }
+
+  function renderCommandList() {
+    const list = $('cmdList');
+    list.textContent = '';
+    if (!commands.length) {
+      const empty = document.createElement('div');
+      empty.className = 'modal-empty';
+      empty.textContent = '还没有命令,在上面填一条。';
+      list.append(empty);
+      return;
+    }
+    for (const cmd of commands) {
+      const row = document.createElement('div');
+      row.className = 'modal-row';
+      const main = document.createElement('div');
+      main.className = 'modal-row-main';
+      const name = document.createElement('b');
+      name.textContent = cmd.label;
+      const text = document.createElement('span');
+      text.className = 'modal-row-sub';
+      text.textContent = cmd.command;
+      main.append(name, text);
+      const edit = document.createElement('button');
+      edit.type = 'button';
+      edit.textContent = '编辑';
+      edit.addEventListener('click', () => startEditCommand(cmd));
+      const del = document.createElement('button');
+      del.type = 'button';
+      del.className = 'err';
+      del.textContent = '删除';
+      del.addEventListener('click', () => deleteCommand(cmd));
+      row.append(main, edit, del);
+      list.append(row);
+    }
+  }
+
+  async function saveCommand() {
+    const label = $('cmdLabel').value.trim();
+    const text = $('cmdText').value.trim();
+    $('cmdError').textContent = '';
+    try {
+      if (editingId) {
+        await postJson(`/api/terminal/commands/${encodeURIComponent(editingId)}`, { label, command: text });
+      } else {
+        await postJson('/api/terminal/commands', { label, command: text });
+      }
+      await loadCommands();
+      closeCommandModal();
+    } catch (err) {
+      $('cmdError').textContent = err.message;
+    }
+  }
+
+  async function deleteCommand(cmd) {
+    $('cmdError').textContent = '';
+    try {
+      await api(`/api/terminal/commands/${encodeURIComponent(cmd.id)}`, { method: 'DELETE' });
+      if (editingId === cmd.id) {
+        editingId = null;
+        $('cmdLabel').value = '';
+        $('cmdText').value = '';
+        $('cmdSave').textContent = '添加';
+      }
+      await loadCommands();
+      renderCommandList();
+    } catch (err) {
+      $('cmdError').textContent = err.message;
+    }
+  }
+
+  $('cmdModalClose').addEventListener('click', closeCommandModal);
+  $('cmdSave').addEventListener('click', saveCommand);
+  $('cmdReset').addEventListener('click', () => {
+    editingId = null;
+    $('cmdLabel').value = '';
+    $('cmdText').value = '';
+    $('cmdSave').textContent = '添加';
+    $('cmdError').textContent = '';
+  });
+  $('cmdText').addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      saveCommand();
+    }
+  });
+  cmdModal.addEventListener('click', (event) => {
+    if (event.target === cmdModal) closeCommandModal();
+  });
+
   // ── dock 交互 ─────────────────────────────────────────────────
 
   document.querySelectorAll('.dock-tab').forEach((button) => {
@@ -405,6 +628,29 @@
     setTimeout(fitActive, 0);
   });
 
+  // 手机上没有物理键盘,点这个按钮唤起系统键盘(xterm 的隐藏 textarea)。
+  $('termKeyboard').addEventListener('click', () => {
+    const sess = sessions.get(activeId);
+    if (sess && sess.term) sess.term.focus();
+  });
+
+  /**
+   * 手机软键盘弹起时,fixed 的 dock 会被键盘盖住 —— 底部的按键条正好是最需要
+   * 看见的东西。按 visualViewport 算出被遮住的高度写进 --kb,把 dock 顶上来。
+   */
+  function syncKeyboardInset() {
+    const vv = window.visualViewport;
+    if (!vv) return;
+    const apply = () => {
+      const overlap = Math.max(0, window.innerHeight - (vv.height + vv.offsetTop));
+      const inset = Math.min(overlap, window.innerHeight * 0.6);
+      document.documentElement.style.setProperty('--kb', `${Math.round(inset)}px`);
+    };
+    vv.addEventListener('resize', apply);
+    vv.addEventListener('scroll', apply);
+    apply();
+  }
+
   // ── 启动 ──────────────────────────────────────────────────────
 
   async function init() {
@@ -418,6 +664,9 @@
     } catch {
       shells = [];
     }
+    buildKeyRow();
+    loadCommands();
+    syncKeyboardInset();
     renderTabs();
     renderStatus();
     if (!env.available) return;

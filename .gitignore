@@ -12,3 +12,9 @@ node_modules/*
 # 系统杂项
 .DS_Store
 *.log
+
+# 常用命令清单:运行时数据,不进版本库
+data/
+
+# IDE 临时目录(Trae 的工作区草稿)
+.trae/

@@ -34,6 +34,7 @@ const {
   TerminalInputTooLargeError,
   TerminalLimitError,
 } = require('./lib/terminal.js');
+const { CommandStore } = require('./lib/commands.js');
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -83,6 +84,7 @@ function usage() {
       --host <h>    监听地址(默认 0.0.0.0,所有网卡)
   -r, --root <dir>  共享目录(默认 ./share)
       --shell <p>   终端默认 shell 路径(默认取 $SHELL)
+      --commands <f> 常用命令清单文件(默认 data/commands.json)
       --no-terminal 关掉终端功能,只做文件共享
   -h, --help        显示本帮助`);
 }
@@ -93,6 +95,7 @@ function parseArgs(argv) {
     host: process.env.HOST || '0.0.0.0',
     root: null,
     shell: null,
+    commandsFile: null,
     terminal: true,
   };
   for (let i = 0; i < argv.length; i += 1) {
@@ -101,6 +104,7 @@ function parseArgs(argv) {
     else if (arg === '--host') opts.host = argv[(i += 1)];
     else if (arg === '-r' || arg === '--root') opts.root = argv[(i += 1)];
     else if (arg === '--shell') opts.shell = argv[(i += 1)];
+    else if (arg === '--commands') opts.commandsFile = argv[(i += 1)];
     else if (arg === '--no-terminal') opts.terminal = false;
     else if (arg === '-h' || arg === '--help') {
       usage();
@@ -124,6 +128,27 @@ const PUBLIC_DIR = path.join(__dirname, 'public');
 
 /** 终端服务;--no-terminal 时为 null,相关路由直接 404。 */
 let terminalService = null;
+
+/**
+ * 常用命令清单(手机端终端的「点一下就跑」按钮)。
+ * 落在服务端 data/commands.json,换设备、刷新页面都不丢。
+ * 同一台机器上跑多个实例时用 --commands / LAN_SHARE_COMMANDS_FILE 分开,
+ * 否则两个进程会互相覆盖对方的清单。
+ */
+const commandStore = new CommandStore(
+  path.resolve(
+    opts.commandsFile || process.env.LAN_SHARE_COMMANDS_FILE || path.join(__dirname, 'data', 'commands.json'),
+  ),
+);
+
+/** URL 里的 id 解码;非法编码返回 null。 */
+function safeDecode(value) {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return null;
+  }
+}
 
 /** 文件名净化:去路径分隔符、去控制字符、去前导点,截断到合理长度 */
 function safeName(raw) {
@@ -438,18 +463,48 @@ async function handleTerminal(req, res, url) {
     }
     return true;
   }
+  // 常用命令清单:集合级路由,与具体终端无关。
+  if (action === 'commands') {
+    const cmdId = safeDecode(sub);
+    try {
+      if (req.method === 'GET' && !cmdId) {
+        await commandStore.load();
+        sendJson(res, 200, { commands: commandStore.list() });
+        return true;
+      }
+      if (req.method === 'POST' && !cmdId) {
+        const body = await readJsonBody(req);
+        const item = await commandStore.create({ label: body.label, command: body.command });
+        sendJson(res, 200, { ok: true, command: item });
+        return true;
+      }
+      if (req.method === 'POST' && cmdId) {
+        const body = await readJsonBody(req);
+        const item = await commandStore.update(cmdId, { label: body.label, command: body.command });
+        sendJson(res, 200, { ok: true, command: item });
+        return true;
+      }
+      if (req.method === 'DELETE' && cmdId) {
+        await commandStore.remove(cmdId);
+        sendJson(res, 200, { ok: true });
+        return true;
+      }
+    } catch (err) {
+      sendJson(res, 400, { error: (err && err.message) || String(err) });
+      return true;
+    }
+    sendText(res, 404, 'not found');
+    return true;
+  }
   if (!sub) {
     sendText(res, 404, 'not found');
     return true;
   }
-  let id;
-  try {
-    id = decodeURIComponent(action);
-  } catch {
+  const id = safeDecode(action);
+  if (!id) {
     sendText(res, 400, 'bad terminal id');
     return true;
   }
-
   if (req.method === 'POST' && sub === 'write') {
     try {
       const body = await readJsonBody(req);

@@ -17,6 +17,8 @@
     --ok: #35c07f;
     --err: #f0596b;
     --dock-h: 46vh;
+    /* 手机软键盘弹起时的高度,由 JS 按 visualViewport 写进来。 */
+    --kb: 0px;
   }
   @media (prefers-color-scheme: light) {
     :root {
@@ -30,10 +32,10 @@
     background: var(--bg); color: var(--fg);
     font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
     padding: env(safe-area-inset-top) 0 40px;
-    padding-bottom: calc(var(--dock-h) + 24px);
+    padding-bottom: calc(var(--dock-h) + 24px + var(--kb));
     -webkit-text-size-adjust: 100%;
   }
-  body.dock-collapsed { padding-bottom: calc(52px + env(safe-area-inset-bottom)); }
+  body.dock-collapsed { padding-bottom: calc(52px + env(safe-area-inset-bottom) + var(--kb)); }
   .wrap { max-width: 820px; margin: 0 auto; padding: 0 16px; }
   header { padding: 24px 0 16px; }
   h1 { font-size: 20px; margin: 0 0 4px; }
@@ -107,15 +109,19 @@
 
   /* ── 底部 dock:文件 / 终端 双 tab ─────────────────────────── */
   .dock {
-    position: fixed; left: 0; right: 0; bottom: 0; z-index: 30;
+    position: fixed; left: 0; right: 0; bottom: var(--kb); z-index: 30;
     display: flex; flex-direction: column;
-    height: var(--dock-h); max-height: calc(100vh - 40px); max-height: calc(100dvh - 40px);
+    height: var(--dock-h);
+    max-height: calc(100vh - 40px); max-height: calc(100dvh - 40px - var(--kb));
     background: var(--panel); border-top: 1px solid var(--line);
     box-shadow: 0 -8px 24px rgba(0, 0, 0, .28);
     padding-bottom: env(safe-area-inset-bottom);
   }
   .dock.collapsed { height: auto; }
-  .dock.fullscreen { height: 100vh; height: 100dvh; max-height: 100vh; max-height: 100dvh; }
+  .dock.fullscreen {
+    height: 100vh; height: calc(100dvh - var(--kb));
+    max-height: 100vh; max-height: calc(100dvh - var(--kb));
+  }
   .dock-bar {
     display: flex; align-items: center; gap: 4px;
     height: 44px; padding: 0 8px; flex: none;
@@ -134,9 +140,16 @@
     padding: 4px 8px; font-size: 16px; line-height: 1;
   }
   .dock-icon:hover { color: var(--fg); }
-  .dock-body { flex: 1 1 auto; min-height: 0; display: flex; }
+  /* 唤起键盘的按钮用内联 SVG:⌨ 这个码位在 macOS 上走 Apple Color Emoji,
+     16px 下是个认不出的灰块。 */
+  .dock-icon.kbd { display: inline-flex; align-items: center; justify-content: center; }
+  /*
+   * min-width:0 不能省:xterm 往 .terminal 上写死一个行内宽度,这个宽度会当
+   * min-content 冒泡上来把 dock-body / pane 撑宽,窗口再窄也缩不回去。
+   */
+  .dock-body { flex: 1 1 auto; min-height: 0; min-width: 0; display: flex; }
   .dock.collapsed .dock-body { display: none; }
-  .pane { display: none; flex: 1 1 auto; min-height: 0; flex-direction: column; }
+  .pane { display: none; flex: 1 1 auto; min-height: 0; min-width: 0; flex-direction: column; }
   .pane.is-active { display: flex; }
   .pane-bar {
     display: flex; align-items: center; gap: 10px;
@@ -149,10 +162,18 @@
 
   /* 终端面板 */
   .term-bar {
-    display: flex; align-items: center; gap: 6px;
-    padding: 6px 10px; flex: none; overflow-x: auto;
+    display: flex; align-items: center; gap: 8px;
+    padding: 0 8px; flex: none;
     border-bottom: 1px solid var(--line); min-height: 36px;
   }
+  /* 左侧:shell 下拉 + 终端 chip,窄屏时横向滚动 */
+  .term-left {
+    flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 6px;
+    overflow-x: auto; scrollbar-width: none;
+  }
+  .term-left::-webkit-scrollbar { display: none; }
+  /* 右侧:状态(已从底部挪上来)+ 唤起键盘 */
+  .term-right { flex: none; display: flex; align-items: center; gap: 6px; }
   .term-chips { display: flex; align-items: center; gap: 6px; flex: none; }
   .term-chip {
     display: flex; align-items: center; gap: 6px; flex: none;
@@ -168,18 +189,123 @@
     border: 1px solid var(--line); background: var(--panel-2); color: var(--fg);
     max-width: 130px;
   }
-  .term-screen { flex: 1 1 auto; min-height: 0; position: relative; background: #0b0d11; }
-  .term-host { position: absolute; inset: 0; padding: 6px 8px; }
+  /*
+   * overflow:hidden 不能省:xterm 会往 .terminal 上写死一个行内宽度,
+   * 这个宽度会一路当 min-content 冒泡到 .pane,窗口缩窄时面板就缩不下去
+   * (横向溢出 / 终端永远保持初始列数)。
+   */
+  .term-screen { flex: 1 1 auto; min-height: 0; position: relative; background: #0b0d11; overflow: hidden; }
+  .term-host { position: absolute; inset: 0; padding: 6px 8px; overflow: hidden; }
   .term-host.is-hidden { display: none; }
   .term-status {
-    flex: none; padding: 5px 12px; font-size: 11px; color: var(--fg-dim);
-    border-top: 1px solid var(--line); display: flex; gap: 12px; align-items: center;
+    font-size: 11px; color: var(--fg-dim);
+    display: flex; gap: 8px; align-items: center; min-width: 0;
+    max-width: 62vw; overflow: hidden;
+  }
+  .term-status .cwd {
+    max-width: 30vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .term-status .cwd-short { display: none; }
+  @media (max-width: 640px) {
+    .term-status .cwd-full { display: none; }
+    .term-status .cwd-short { display: inline; }
+    .term-status { max-width: 52vw; }
   }
   .term-status .ok { color: var(--ok); }
   .term-status .err { color: var(--err); }
+  /* 常用命令 + 按键条:贴在屏幕底部,拇指够得着 */
+  .term-cmdrow, .term-keyrow {
+    display: flex; align-items: center; gap: 6px;
+    padding: 4px 8px; flex: none; overflow-x: auto; scrollbar-width: none;
+    background: var(--panel);
+    -webkit-overflow-scrolling: touch;
+    /* 告诉浏览器这一条只吃横向手势,别把滑动判给页面。 */
+    touch-action: pan-x;
+  }
+  .term-cmdrow { border-top: 1px solid var(--line); }
+  .term-keyrow { border-top: 1px solid var(--line); }
+  .term-cmdrow::-webkit-scrollbar, .term-keyrow::-webkit-scrollbar { display: none; }
+  .cmd-chip {
+    flex: none; font-size: 12px; padding: 4px 10px; border-radius: 999px;
+    border: 1px solid var(--line); background: var(--panel-2); color: var(--fg);
+    max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .cmd-chip.is-add { color: var(--accent); border-style: dashed; padding: 4px 9px; }
+  .cmd-note { color: var(--fg-dim); font-size: 11px; }
+  .key-btn {
+    flex: none; min-width: 32px; height: 28px; padding: 0 8px; border-radius: 7px;
+    font-size: 12px; line-height: 1;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    border: 1px solid var(--line); background: var(--panel-2); color: var(--fg);
+    display: inline-flex; align-items: center; justify-content: center;
+  }
+  .key-btn:active { background: var(--accent); border-color: var(--accent); color: #fff; }
+  /* 去掉双击缩放等待,手机上点一下立刻生效(仍然允许在按钮上滑动页面)。 */
+  .key-btn, .cmd-chip { touch-action: manipulation; }
+  /*
+   * 手机(竖屏窄、横屏矮)改成换行铺开。
+   * 横向滚动条只有 37px 高,手指头在上面做精准横滑很难,稍有偏差就被页面
+   * 的纵向滚动吃掉 —— 手机上干脆全铺出来,不用滑也能点全。
+   */
+  @media (max-width: 640px), (max-height: 520px) {
+    .term-cmdrow, .term-keyrow {
+      flex-wrap: wrap; overflow-x: hidden; touch-action: auto;
+      align-content: flex-start;
+    }
+    .key-btn { height: 26px; min-width: 30px; padding: 0 6px; font-size: 11px; }
+    .cmd-chip { padding: 3px 9px; font-size: 11px; }
+    /* 铺开可能很长(尤其横屏),封顶后按键条自己能上下滚,不把终端画面挤没。 */
+    .term-keyrow { max-height: 24vh; overflow-y: auto; }
+    .term-cmdrow { max-height: 16vh; overflow-y: auto; }
+  }
+  /* 手机横屏:屏幕矮,dock 占高一点才留得下终端画面 */
+  @media (max-height: 520px) {
+    :root { --dock-h: 78vh; }
+  }
   .term-note { padding: 16px; color: var(--fg-dim); font-size: 13px; }
   .term-note.err { color: var(--err); }
   .xterm .xterm-viewport { background: transparent !important; }
+
+  /* ── 常用命令弹窗 ─────────────────────────────────────────── */
+  .modal {
+    position: fixed; inset: 0; z-index: 60;
+    display: none; align-items: center; justify-content: center;
+    /* 软键盘弹起时把弹窗顶上去,别被键盘盖住输入框 */
+    padding: 16px 16px calc(16px + var(--kb));
+    background: rgba(0, 0, 0, .55);
+  }
+  .modal.is-open { display: flex; }
+  .modal-card {
+    width: 100%; max-width: 420px;
+    max-height: 84vh; max-height: calc(100dvh - var(--kb) - 32px);
+    overflow: auto;
+    background: var(--panel); border: 1px solid var(--line);
+    border-radius: 14px; padding: 16px;
+  }
+  .modal-head { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; }
+  .modal-head b { flex: 1; font-size: 15px; }
+  .modal-form { display: flex; flex-direction: column; gap: 8px; }
+  .modal-form input {
+    font: inherit; font-size: 14px; padding: 9px 10px; border-radius: 8px;
+    border: 1px solid var(--line); background: var(--panel-2); color: var(--fg);
+  }
+  .modal-actions { display: flex; gap: 8px; }
+  .modal-actions .primary { flex: 1; }
+  .modal-err { color: var(--err); font-size: 12px; min-height: 16px; }
+  .modal-list { margin-top: 12px; border-top: 1px solid var(--line); }
+  .modal-row {
+    display: flex; align-items: center; gap: 8px;
+    padding: 9px 0; border-bottom: 1px solid var(--line);
+  }
+  .modal-row-main { flex: 1; min-width: 0; }
+  .modal-row-main b { display: block; font-size: 13px; }
+  .modal-row-sub {
+    display: block; color: var(--fg-dim); font-size: 12px;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .modal-row button { flex: none; padding: 5px 10px; font-size: 12px; }
+  .modal-row button.err { color: var(--err); }
+  .modal-empty { color: var(--fg-dim); font-size: 13px; padding: 14px 0; }
 </style>
 </head>
 <body>
@@ -229,9 +355,22 @@
       <div class="empty" id="empty">目录里还没有文件</div>
     </div>
     <div class="pane" id="paneTerminal">
-      <div class="term-bar" id="termTabs"></div>
+      <div class="term-bar">
+        <div class="term-left" id="termTabs"></div>
+        <div class="term-right">
+          <div class="term-status" id="termStatus"></div>
+          <button class="dock-icon kbd" id="termKeyboard" type="button" title="唤起键盘" aria-label="唤起键盘">
+            <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true">
+              <rect x="1.2" y="3.2" width="13.6" height="9.6" rx="2" />
+              <path d="M4 6.3h.8M6.6 6.3h.8M9.2 6.3h.8M11.8 6.3h.8" stroke-linecap="round" />
+              <path d="M4.5 10.6h7" stroke-linecap="round" />
+            </svg>
+          </button>
+        </div>
+      </div>
       <div class="term-screen" id="termHost"></div>
-      <div class="term-status" id="termStatus"></div>
+      <div class="term-cmdrow" id="termCommands"></div>
+      <div class="term-keyrow" id="termKeys"></div>
     </div>
   </div>
 </div>
@@ -413,5 +552,24 @@
   setInterval(() => { if (!uploading && !queue.length) refresh(); }, 8000);
 })();
 </script>
+
+<div class="modal" id="cmdModal">
+  <div class="modal-card">
+    <div class="modal-head">
+      <b>常用命令</b>
+      <button class="dock-icon" id="cmdModalClose" type="button" title="关闭">×</button>
+    </div>
+    <div class="modal-form">
+      <input id="cmdLabel" type="text" placeholder="名称,例如 ll" maxlength="40" autocomplete="off" />
+      <input id="cmdText" type="text" placeholder="命令,例如 ls -al" maxlength="400" autocomplete="off" />
+      <div class="modal-err" id="cmdError"></div>
+      <div class="modal-actions">
+        <button class="primary" id="cmdSave" type="button">添加</button>
+        <button id="cmdReset" type="button">清空</button>
+      </div>
+    </div>
+    <div class="modal-list" id="cmdList"></div>
+  </div>
+</div>
 </body>
 </html>
