@@ -11,7 +11,6 @@
  */
 (() => {
   const $ = (id) => document.getElementById(id);
-  const dock = $('dock');
   const paneTerminal = $('paneTerminal');
   const termHost = $('termHost');
   const termTabs = $('termTabs');
@@ -149,19 +148,24 @@
     if (!shellSelect && shells.length > 0) {
       shellSelect = document.createElement('select');
       shellSelect.className = 'term-shell';
-      shellSelect.title = '选择 shell 新建终端';
+      shellSelect.title = '选择要新建的 shell 类型';
       for (const shell of shells) {
         const option = document.createElement('option');
         option.value = shell.path;
         option.textContent = shell.name;
         shellSelect.append(option);
       }
-      shellSelect.addEventListener('change', () => {
-        const picked = shellSelect.value;
-        shellSelect.selectedIndex = 0;
-        createTerminal(picked);
-      });
       termTabs.append(shellSelect);
+      const addBtn = document.createElement('button');
+      addBtn.className = 'term-add';
+      addBtn.type = 'button';
+      addBtn.textContent = '+';
+      addBtn.title = '新建终端(按左侧选中的 shell)';
+      addBtn.addEventListener('click', () => {
+        addBtn.blur();
+        createTerminal(shellSelect.value);
+      });
+      termTabs.append(addBtn);
     }
     if (!chipsBox) {
       chipsBox = document.createElement('div');
@@ -216,7 +220,7 @@
     } else {
       const sess = sessions.get(activeId);
       if (!sess) {
-        add('还没有终端,用左上角下拉新建一个');
+        add('还没有终端,点左上角 + 新建一个');
       } else {
         const cwd = add('', 'cwd');
         cwd.title = sess.info.cwd;
@@ -616,40 +620,11 @@
     });
   });
 
-  $('dockToggle').addEventListener('click', () => {
-    const collapsed = dock.classList.toggle('collapsed');
-    document.body.classList.toggle('dock-collapsed', collapsed);
-    $('dockToggle').textContent = collapsed ? '⌃' : '⌄';
-    if (!collapsed) setTimeout(fitActive, 0);
-  });
-
-  $('dockFull').addEventListener('click', () => {
-    dock.classList.toggle('fullscreen');
-    setTimeout(fitActive, 0);
-  });
-
   // 手机上没有物理键盘,点这个按钮唤起系统键盘(xterm 的隐藏 textarea)。
   $('termKeyboard').addEventListener('click', () => {
     const sess = sessions.get(activeId);
     if (sess && sess.term) sess.term.focus();
   });
-
-  /**
-   * 手机软键盘弹起时,fixed 的 dock 会被键盘盖住 —— 底部的按键条正好是最需要
-   * 看见的东西。按 visualViewport 算出被遮住的高度写进 --kb,把 dock 顶上来。
-   */
-  function syncKeyboardInset() {
-    const vv = window.visualViewport;
-    if (!vv) return;
-    const apply = () => {
-      const overlap = Math.max(0, window.innerHeight - (vv.height + vv.offsetTop));
-      const inset = Math.min(overlap, window.innerHeight * 0.6);
-      document.documentElement.style.setProperty('--kb', `${Math.round(inset)}px`);
-    };
-    vv.addEventListener('resize', apply);
-    vv.addEventListener('scroll', apply);
-    apply();
-  }
 
   // ── 启动 ──────────────────────────────────────────────────────
 
@@ -666,7 +641,6 @@
     }
     buildKeyRow();
     loadCommands();
-    syncKeyboardInset();
     renderTabs();
     renderStatus();
     if (!env.available) return;

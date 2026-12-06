@@ -16,9 +16,6 @@
     --accent: #4c8dff;
     --ok: #35c07f;
     --err: #f0596b;
-    --dock-h: 46vh;
-    /* 手机软键盘弹起时的高度,由 JS 按 visualViewport 写进来。 */
-    --kb: 0px;
   }
   @media (prefers-color-scheme: light) {
     :root {
@@ -31,15 +28,12 @@
   body {
     background: var(--bg); color: var(--fg);
     font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
-    padding: env(safe-area-inset-top) 0 40px;
-    padding-bottom: calc(var(--dock-h) + 24px + var(--kb));
+    padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom);
     -webkit-text-size-adjust: 100%;
+    /* 让终端 tab 有确定高度可分配:term-screen 才能 flex:1 占满剩余。
+       min-height 只是下限,文件 tab 内容多时照样撑开页面滚动。 */
+    min-height: 100vh; display: flex; flex-direction: column;
   }
-  body.dock-collapsed { padding-bottom: calc(52px + env(safe-area-inset-bottom) + var(--kb)); }
-  .wrap { max-width: 820px; margin: 0 auto; padding: 0 16px; }
-  header { padding: 24px 0 16px; }
-  h1 { font-size: 20px; margin: 0 0 4px; }
-  .sub { color: var(--fg-dim); font-size: 13px; word-break: break-all; }
   .card {
     background: var(--panel); border: 1px solid var(--line);
     border-radius: 12px; margin-bottom: 16px; overflow: hidden;
@@ -107,34 +101,23 @@
     .qr-card { flex-direction: column; text-align: center; }
   }
 
-  /* ── 底部 dock:文件 / 终端 双 tab ─────────────────────────── */
-  .dock {
-    position: fixed; left: 0; right: 0; bottom: var(--kb); z-index: 30;
-    display: flex; flex-direction: column;
-    height: var(--dock-h);
-    max-height: calc(100vh - 40px); max-height: calc(100dvh - 40px - var(--kb));
-    background: var(--panel); border-top: 1px solid var(--line);
-    box-shadow: 0 -8px 24px rgba(0, 0, 0, .28);
-    padding-bottom: env(safe-area-inset-bottom);
-  }
-  .dock.collapsed { height: auto; }
-  .dock.fullscreen {
-    height: 100vh; height: calc(100dvh - var(--kb));
-    max-height: 100vh; max-height: calc(100dvh - var(--kb));
-  }
+  /* ── 两个 tab:普通文档流内容,页面自身滚动 ───────────────────
+   * 不用 position:fixed 的整屏面板:部分安卓 WebView 对 fixed 层里的
+   * 嵌套滚动支持很差,文件列表会显示不全且滑不动。这里所有内容都走
+   * 正常文档流,滚动交给 body。
+   */
+  .dock { display: flex; flex-direction: column; flex: 1 1 auto; }
   .dock-bar {
+    position: sticky; top: env(safe-area-inset-top, 0px); z-index: 30;
     display: flex; align-items: center; gap: 4px;
-    height: 44px; padding: 0 8px; flex: none;
-    border-bottom: 1px solid var(--line);
-    background: var(--panel);
+    height: 44px; padding: 0 12px; flex: none;
+    background: var(--panel); border-bottom: 1px solid var(--line);
   }
-  .dock.collapsed .dock-bar { border-bottom: none; }
   .dock-tab {
     border: none; background: transparent; color: var(--fg-dim);
     padding: 6px 12px; border-radius: 8px; font-size: 13px;
   }
   .dock-tab.is-active { background: var(--panel-2); color: var(--fg); font-weight: 600; }
-  .dock-sp { flex: 1; }
   .dock-icon {
     border: none; background: transparent; color: var(--fg-dim);
     padding: 4px 8px; font-size: 16px; line-height: 1;
@@ -148,17 +131,18 @@
    * min-content 冒泡上来把 dock-body / pane 撑宽,窗口再窄也缩不回去。
    */
   .dock-body { flex: 1 1 auto; min-height: 0; min-width: 0; display: flex; }
-  .dock.collapsed .dock-body { display: none; }
-  .pane { display: none; flex: 1 1 auto; min-height: 0; min-width: 0; flex-direction: column; }
+  /* 终端 pane 占满 dock-body;内部 term-screen flex:1 吃掉剩余高度。 */
+  #paneTerminal { flex: 1 1 auto; }
+  .pane { display: none; flex: 1 1 auto; min-width: 0; flex-direction: column; }
   .pane.is-active { display: flex; }
   .pane-bar {
     display: flex; align-items: center; gap: 10px;
     padding: 6px 16px; flex: none; border-bottom: 1px solid var(--line);
   }
   .pane-bar .meta { flex: 1; }
-  #files { overflow: auto; -webkit-overflow-scrolling: touch; }
-  #paneFiles { overflow: hidden; }
-  #paneFiles ul.list { overflow: auto; flex: 1 1 auto; }
+  /* 文件 tab 内容区:二维码 + 上传 + 文件列表,随页面一起滚动 */
+  .pane-scroll { padding: 16px 16px 24px; }
+  .pane-inner { max-width: 820px; margin: 0 auto; }
 
   /* 终端面板 */
   .term-bar {
@@ -189,12 +173,27 @@
     border: 1px solid var(--line); background: var(--panel-2); color: var(--fg);
     max-width: 130px;
   }
+  /* 「+ 新建终端」:按当前选中的 shell 类型建一个 */
+  .term-add {
+    flex: none; width: 26px; height: 26px; padding: 0;
+    border-radius: 8px; font-size: 15px; line-height: 1;
+    display: inline-flex; align-items: center; justify-content: center;
+    border: 1px solid var(--line); background: var(--panel-2); color: var(--accent);
+  }
+  .term-add:active { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .term-add, .term-shell { touch-action: manipulation; }
   /*
    * overflow:hidden 不能省:xterm 会往 .terminal 上写死一个行内宽度,
    * 这个宽度会一路当 min-content 冒泡到 .pane,窗口缩窄时面板就缩不下去
    * (横向溢出 / 终端永远保持初始列数)。
    */
-  .term-screen { flex: 1 1 auto; min-height: 0; position: relative; background: #0b0d11; overflow: hidden; }
+  /* 终端内容区占满剩余高度;快捷操作容器给固定高度(见下方 .term-keyrow)。
+   * min-height 不能为 0:终端 tab 隐藏时 xterm 会按容器高度 fit,0 会让它
+   * 塌成 1 行,切过来后就不重绘了。给个下限保证隐藏时也能 fit 出可用行数。 */
+  .term-screen {
+    flex: 1 1 auto; min-height: 240px;
+    position: relative; background: #0b0d11; overflow: hidden;
+  }
   .term-host { position: absolute; inset: 0; padding: 6px 8px; overflow: hidden; }
   .term-host.is-hidden { display: none; }
   .term-status {
@@ -213,17 +212,20 @@
   }
   .term-status .ok { color: var(--ok); }
   .term-status .err { color: var(--err); }
-  /* 常用命令 + 按键条:贴在屏幕底部,拇指够得着 */
+  /*
+   * 常用命令 + 按键条:放在终端画面上方。
+   * 固定像素高度,内部纵向滚动 —— 不用 vh/max-height,Android WebView 里
+   * 这些视口单位算不准,会把容器撑出可视区或挤成一条线。
+   */
   .term-cmdrow, .term-keyrow {
-    display: flex; align-items: center; gap: 6px;
-    padding: 4px 8px; flex: none; overflow-x: auto; scrollbar-width: none;
-    background: var(--panel);
-    -webkit-overflow-scrolling: touch;
-    /* 告诉浏览器这一条只吃横向手势,别把滑动判给页面。 */
-    touch-action: pan-x;
+    display: flex; align-items: flex-start; align-content: flex-start;
+    flex-wrap: wrap; gap: 6px;
+    padding: 6px 8px; flex: none;
+    overflow-x: hidden; overflow-y: auto; scrollbar-width: none;
+    background: var(--panel); touch-action: pan-y;
   }
-  .term-cmdrow { border-top: 1px solid var(--line); }
-  .term-keyrow { border-top: 1px solid var(--line); }
+  .term-cmdrow { border-top: 1px solid var(--line); height: 78px; }
+  .term-keyrow { border-top: 1px solid var(--line); height: 146px; }
   .term-cmdrow::-webkit-scrollbar, .term-keyrow::-webkit-scrollbar { display: none; }
   .cmd-chip {
     flex: none; font-size: 12px; padding: 4px 10px; border-radius: 999px;
@@ -254,13 +256,7 @@
     }
     .key-btn { height: 26px; min-width: 30px; padding: 0 6px; font-size: 11px; }
     .cmd-chip { padding: 3px 9px; font-size: 11px; }
-    /* 铺开可能很长(尤其横屏),封顶后按键条自己能上下滚,不把终端画面挤没。 */
-    .term-keyrow { max-height: 24vh; overflow-y: auto; }
-    .term-cmdrow { max-height: 16vh; overflow-y: auto; }
-  }
-  /* 手机横屏:屏幕矮,dock 占高一点才留得下终端画面 */
-  @media (max-height: 520px) {
-    :root { --dock-h: 78vh; }
+    /* 高度已由上面的固定 height 定死,内部纵向滚动,别再用 vh 覆盖。 */
   }
   .term-note { padding: 16px; color: var(--fg-dim); font-size: 13px; }
   .term-note.err { color: var(--err); }
@@ -270,14 +266,13 @@
   .modal {
     position: fixed; inset: 0; z-index: 60;
     display: none; align-items: center; justify-content: center;
-    /* 软键盘弹起时把弹窗顶上去,别被键盘盖住输入框 */
-    padding: 16px 16px calc(16px + var(--kb));
+    padding: 16px;
     background: rgba(0, 0, 0, .55);
   }
   .modal.is-open { display: flex; }
   .modal-card {
     width: 100%; max-width: 420px;
-    max-height: 84vh; max-height: calc(100dvh - var(--kb) - 32px);
+    max-height: calc(100vh - 32px);
     overflow: auto;
     background: var(--panel); border: 1px solid var(--line);
     border-radius: 14px; padding: 16px;
@@ -309,41 +304,10 @@
 </style>
 </head>
 <body>
-<div class="wrap">
-  <header>
-    <h1>局域网共享</h1>
-    <div class="sub" id="addr">正在连接…</div>
-  </header>
-
-  <section class="card qr-card">
-    <img id="qr" src="/qr.svg" alt="二维码:用手机扫码访问本页面" width="132" height="132" />
-    <div>
-      <div class="qr-title">手机扫码访问</div>
-      <a class="qr-url" id="qrUrl" target="_blank" rel="noreferrer">…</a>
-      <div class="qr-hint">同一局域网内,用相机或微信扫一扫即可打开</div>
-    </div>
-  </section>
-
-  <section class="card">
-    <h2>上传</h2>
-    <div class="drop" id="drop">
-      <b>点击选择文件,或把文件拖进来</b>
-      <span>支持多选 · 边传边写,不占用额外内存</span>
-    </div>
-    <input type="file" id="picker" multiple class="hidden" />
-    <div id="tasks"></div>
-  </section>
-
-  <div class="foot">刷新页面或点「刷新」查看其他设备新放入的文件</div>
-</div>
-
 <div class="dock" id="dock">
   <div class="dock-bar">
     <button class="dock-tab is-active" type="button" data-pane="files">文件</button>
     <button class="dock-tab" type="button" data-pane="terminal">终端</button>
-    <span class="dock-sp"></span>
-    <button class="dock-icon" id="dockFull" type="button" title="全屏 / 还原">⛶</button>
-    <button class="dock-icon" id="dockToggle" type="button" title="折叠 / 展开">⌄</button>
   </div>
   <div class="dock-body">
     <div class="pane is-active" id="paneFiles">
@@ -351,8 +315,32 @@
         <span class="meta" id="count"></span>
         <button id="refresh" type="button">刷新</button>
       </div>
-      <ul class="list" id="files"></ul>
-      <div class="empty" id="empty">目录里还没有文件</div>
+      <div class="pane-scroll">
+       <div class="pane-inner">
+        <section class="card qr-card">
+          <img id="qr" src="/qr.svg" alt="二维码:用手机扫码访问本页面" width="132" height="132" />
+          <div>
+            <div class="qr-title">手机扫码访问</div>
+            <a class="qr-url" id="qrUrl" target="_blank" rel="noreferrer">…</a>
+            <div class="qr-hint">同一局域网内,用相机或微信扫一扫即可打开</div>
+          </div>
+        </section>
+
+        <section class="card">
+          <h2>上传</h2>
+          <div class="drop" id="drop">
+            <b>点击选择文件,或把文件拖进来</b>
+            <span>支持多选 · 边传边写,不占用额外内存</span>
+          </div>
+          <input type="file" id="picker" multiple class="hidden" />
+          <div id="tasks"></div>
+        </section>
+
+        <ul class="list" id="files"></ul>
+        <div class="empty" id="empty">目录里还没有文件</div>
+        <div class="foot">刷新页面或点「刷新」查看其他设备新放入的文件</div>
+        </div>
+      </div>
     </div>
     <div class="pane" id="paneTerminal">
       <div class="term-bar">
@@ -368,9 +356,10 @@
           </button>
         </div>
       </div>
-      <div class="term-screen" id="termHost"></div>
+      <!-- 快捷操作放在终端画面上方:不依赖视口高度计算,页面滚动就能看到 -->
       <div class="term-cmdrow" id="termCommands"></div>
       <div class="term-keyrow" id="termKeys"></div>
+      <div class="term-screen" id="termHost"></div>
     </div>
   </div>
 </div>
@@ -398,8 +387,6 @@
     const p = (n) => String(n).padStart(2, '0');
     return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
   };
-
-  $('addr').textContent = location.origin;
 
   async function loadInfo() {
     try {
